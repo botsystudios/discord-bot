@@ -1,0 +1,25 @@
+[Unit]
+Description=Botsy Studios Discord Bot
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=simple
+User=botsybot
+Group=botsybot
+WorkingDirectory=/opt/botsy-discord-bot/app
+EnvironmentFile=/etc/botsy-discord-bot.env
+Environment=PYTHONUNBUFFERED=1
+ExecStart=/opt/botsy-discord-bot/venv/bin/python /opt/botsy-discord-bot/app/bot.py
+Restart=on-failure
+RestartSec=10
+TimeoutStopSec=30
+UMask=0077
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectHome=true
+ProtectSystem=strict
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+
+[Install]
+WantedBy=multi-user.target
