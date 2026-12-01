@@ -1,9 +1,9 @@
 import os
+import re
 
 import discord
-from discord import app_commands
-from dotenv import load_dotenv
 from discord.ext import commands
+from dotenv import load_dotenv
 
 load_dotenv()
 
@@ -36,30 +36,32 @@ async def hello(ctx):
     await ctx.send(f"Hello, {ctx.author.mention}!")
 
 
-@bot.command()
-async def embed(ctx, title="Embed Title", description="Embed Description"):
-    """Send a formatted embed message"""
-    embed = discord.Embed(
-        title=title,
-        description=description,
-        color=discord.Color.blue(),
-    )
-    embed.set_author(name=ctx.author.name, icon_url=ctx.author.avatar.url)
-    embed.set_footer(text="Embed sent by Discord Bot")
-    await ctx.send(embed=embed)
+def build_website_view():
+    """Build the Botsy Studios website announcement using Discord Components V2."""
+    view = discord.ui.LayoutView(timeout=None)
 
-
-@bot.tree.command(name="embed", description="Send a formatted embed message")
-@app_commands.describe(title="Title of the embed", description="Description text for the embed")
-async def embed_slash(interaction: discord.Interaction, title: str = "Embed Title", description: str = "Embed Description"):
-    embed = discord.Embed(
-        title=title,
-        description=description,
-        color=discord.Color.blue(),
+    container = discord.ui.Container(
+        accent_colour=discord.Colour.from_rgb(35, 92, 190)
     )
-    embed.set_author(name=interaction.user.name, icon_url=interaction.user.avatar.url)
-    embed.set_footer(text="Embed sent by Discord Bot")
-    await interaction.response.send_message(embed=embed)
+    container.add_item(
+        discord.ui.TextDisplay("## 🌐 Botsy Studios — Official Website")
+    )
+    container.add_item(discord.ui.Separator())
+    container.add_item(
+        discord.ui.TextDisplay(
+            "Explore Botsy Studios and discover our Discord bot development, "
+            "server setup, and custom systems.\n\n"
+            "**Your vision. Our creation.**\n\n"
+            "[Visit the official website](https://botsystudios.github.io/)"
+        )
+    )
+    container.add_item(discord.ui.Separator())
+    container.add_item(
+        discord.ui.TextDisplay("Powered by **Botsy Studios**")
+    )
+
+    view.add_item(container)
+    return view
 
 
 @bot.event
@@ -67,13 +69,19 @@ async def on_message(message):
     if message.author.bot:
         return
 
-    if message.content.lower() == "hello":
-        await message.channel.send(f"Hi {message.author.mention}!")
+    # Respond when "website" appears as a standalone word, regardless of case.
+    if re.search(r"\bwebsite\b", message.content, re.IGNORECASE):
+        await message.channel.send(
+            view=build_website_view(),
+            allowed_mentions=discord.AllowedMentions.none(),
+        )
 
     await bot.process_commands(message)
 
 
 if __name__ == "__main__":
     if not TOKEN:
-        raise ValueError("DISCORD_BOT_TOKEN is missing. Add it to your environment variables.")
+        raise ValueError(
+            "DISCORD_BOT_TOKEN is missing. Add it to your environment variables."
+        )
     bot.run(TOKEN)
