@@ -136,18 +136,27 @@ async def send_purchase_log(bot, guild, buyer, purchased, price, reward=None):
             channel = await bot.fetch_channel(channel_id)
         except (discord.NotFound, discord.Forbidden, discord.HTTPException):
             return
-    embed = discord.Embed(
-        title="🎄 Christmas Shop Purchase",
-        colour=discord.Colour.from_rgb(35, 92, 190),
+    view = discord.ui.LayoutView(timeout=None)
+    container = discord.ui.Container(
+        accent_colour=discord.Colour.from_rgb(35, 92, 190)
     )
-    embed.add_field(name="Member", value=f"{buyer.mention} ({buyer.id})", inline=False)
-    embed.add_field(name="Purchased", value=purchased["name"], inline=True)
-    embed.add_field(name="Cost", value=f"{price} Snowballs", inline=True)
+    container.add_item(discord.ui.TextDisplay("## 🎄 Christmas Shop Purchase"))
+    container.add_item(discord.ui.Separator())
+    container.add_item(discord.ui.TextDisplay(
+        f"**Member:** {buyer.mention} ({buyer.id})\n"
+        f"**Purchased:** {purchased['name']}\n"
+        f"**Cost:** {price} Snowballs"
+    ))
     if reward:
-        embed.add_field(name="Gift Prize", value=f"{reward['name']} ({reward['rarity']})", inline=False)
-    embed.set_footer(text="Powered by Botsy Studios")
+        container.add_item(discord.ui.Separator())
+        container.add_item(discord.ui.TextDisplay(
+            f"**Gift Prize:** {reward['name']} ({reward['rarity']})"
+        ))
+    container.add_item(discord.ui.Separator())
+    container.add_item(discord.ui.TextDisplay("Powered by **Botsy Studios**"))
+    view.add_item(container)
     try:
-        await channel.send(embed=embed, allowed_mentions=discord.AllowedMentions.none())
+        await channel.send(view=view, allowed_mentions=discord.AllowedMentions.none())
     except (discord.Forbidden, discord.HTTPException):
         pass
 
