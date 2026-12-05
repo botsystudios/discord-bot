@@ -83,12 +83,17 @@ def initialise_shop():
                 (item_id, category, name, description, price, rarity, reward_type)
                 VALUES (?, ?, ?, ?, ?, ?, ?)
             """, item)
-        log_id = os.getenv("SHOP_LOG_CHANNEL_ID") or "1578709933023821875"
+        log_id = os.getenv("SHOP_LOG_CHANNEL_ID")
         if log_id:
             db.execute(
                 "INSERT OR IGNORE INTO shop_settings (setting_key, setting_value) VALUES ('log_channel_id', ?)",
                 (log_id,),
             )
+        panel_id = os.getenv("SHOP_PANEL_CHANNEL_ID") or "1578709933023821875"
+        db.execute(
+            "INSERT OR IGNORE INTO shop_settings (setting_key, setting_value) VALUES ('panel_channel_id', ?)",
+            (panel_id,),
+        )
         db.commit()
 
 
@@ -385,9 +390,86 @@ class ShopView(discord.ui.LayoutView):
         self.add_item(container)
 
 
+class ShopPanelOpenButton(discord.ui.Button):
+    def __init__(self):
+        super().__init__(
+            label="Open Christmas Shop",
+            style=discord.ButtonStyle.primary,
+            emoji="🛍️",
+            custom_id="botsy_christmas_shop:open",
+        )
+
+    async def callback(self, interaction: discord.Interaction):
+        if interaction.guild is None:
+            await interaction.response.send_message("Use the shop inside the server.", ephemeral=True)
+            return
+        view = ShopView(interaction.user.id)
+        view.bot = interaction.client
+        await interaction.response.send_message(view=view, ephemeral=True)
+
+
+class ShopPanelView(discord.ui.LayoutView):
+    def __init__(self):
+        super().__init__(timeout=None)
+        container = discord.ui.Container(
+            accent_colour=discord.Colour.from_rgb(35, 92, 190)
+        )
+        container.add_item(discord.ui.TextDisplay("## 🎄 Botsy Studios — Christmas Shop"))
+        container.add_item(discord.ui.Separator())
+        container.add_item(discord.ui.TextDisplay(
+            "Spend your Snowballs on festive rewards! Browse Roles, Gifts, Custom Server "
+            "and Special Items. Gifts can contain prizes from the other categories."
+        ))
+        container.add_item(discord.ui.Separator())
+        container.add_item(discord.ui.ActionRow(ShopPanelOpenButton()))
+        container.add_item(discord.ui.TextDisplay("Powered by **Botsy Studios**"))
+        self.add_item(container)
+
+
 class ChristmasShop(commands.Cog):
     def __init__(self, bot):
         self.bot = bot
+        self.panel_view = ShopPanelView()
+        self.bot.add_view(self.panel_view)
+
+    @commands.Cog.listener()
+    async def on_ready(self):
+        with connect() as db:
+            row = db.execute(
+                "SELECT setting_value FROM shop_settings WHERE setting_key = 'panel_channel_id'"
+            ).fetchone()
+            saved = db.execute(
+                "SELECT setting_value FROM shop_settings WHERE setting_key = 'panel_message_id'"
+            ).fetchone()
+        if not row:
+            return
+        channel_id = int(row["setting_value"])
+        channel = self.bot.get_channel(channel_id)
+        if channel is None:
+            try:
+                channel = await self.bot.fetch_channel(channel_id)
+            except (discord.NotFound, discord.Forbidden, discord.HTTPException):
+                return
+        message = None
+        if saved:
+            try:
+                message = await channel.fetch_message(int(saved["setting_value"]))
+            except (discord.NotFound, discord.Forbidden, discord.HTTPException):
+                message = None
+        try:
+            if message:
+                await message.edit(view=self.panel_view)
+            else:
+                message = await channel.send(view=self.panel_view)
+                with connect() as db:
+                    db.execute(
+                        "INSERT INTO shop_settings (setting_key, setting_value) VALUES ('panel_message_id', ?) "
+                        "ON CONFLICT(setting_key) DO UPDATE SET setting_value = excluded.setting_value",
+                        (str(message.id),),
+                    )
+                    db.commit()
+        except (discord.Forbidden, discord.HTTPException):
+            return
 
     @app_commands.command(name="shop", description="Browse the Christmas Snowball shop.")
     async def shop(self, interaction: discord.Interaction):
