@@ -40,6 +40,21 @@ ITEMS = [
 ]
 
 CATEGORIES = ["Roles", "Gifts", "Custom Server", "Special Items"]
+# Snowball consolation chance decreases as gift value increases.
+GIFT_SNOWBALL_CHANCES = {
+    "small_gift": 65,
+    "christmas_box": 35,
+    "premium_gift": 15,
+    "santa_mystery_box": 5,
+    "legendary_gift": 1,
+}
+GIFT_SNOWBALL_REWARDS = {
+    "small_gift": (15, 30),
+    "christmas_box": (35, 60),
+    "premium_gift": (75, 125),
+    "santa_mystery_box": (150, 250),
+    "legendary_gift": (300, 500),
+}
 GIFT_ODDS = {
     "small_gift": {"Common": 70, "Uncommon": 22, "Rare": 7, "Epic": 0.9, "Legendary": 0.1},
     "christmas_box": {"Common": 50, "Uncommon": 30, "Rare": 15, "Epic": 4.5, "Legendary": 0.5},
@@ -138,13 +153,28 @@ def choose_gift_prize(gift_id):
     odds = GIFT_ODDS.get(gift_id)
     if not odds:
         return None
+
+    # Custom Role Colour remains directly purchasable, but is not a mystery-gift prize.
     with connect() as db:
         rows = db.execute("""
             SELECT * FROM shop_items
             WHERE enabled = 1 AND category != 'Gifts'
+              AND item_id != 'custom_role_colour'
               AND (reward_type != 'role' OR role_id IS NOT NULL)
         """).fetchall()
+
     eligible = [row for row in rows if odds.get(row["rarity"], 0) > 0]
+    if random.uniform(0, 100) < GIFT_SNOWBALL_CHANCES.get(gift_id, 0):
+        low, high = GIFT_SNOWBALL_REWARDS[gift_id]
+        amount = random.randint(low, high)
+        return {
+            "item_id": "snowballs_reward",
+            "name": f"{amount} Snowballs",
+            "rarity": "Snowballs",
+            "reward_type": "snowballs",
+            "snowballs": amount,
+        }
+
     if not eligible:
         return None
     rarities = ["Common", "Uncommon", "Rare", "Epic", "Legendary"]
@@ -323,6 +353,11 @@ class PurchaseButton(discord.ui.Button):
                 interaction.guild.id, member.id, item["item_id"], item["price"],
                 prize["item_id"] if prize else None,
             ))
+            if prize and prize["reward_type"] == "snowballs":
+                db.execute(
+                    "UPDATE member_economy SET snowballs = snowballs + ? WHERE guild_id = ? AND user_id = ?",
+                    (prize["snowballs"], interaction.guild.id, member.id),
+                )
             db.commit()
 
         role_to_grant = role if (
@@ -354,6 +389,8 @@ class PurchaseButton(discord.ui.Button):
         if prize:
             if prize["reward_type"] == "role":
                 result = f"Your gift contained **{prize['name']}** ({prize['rarity']}); the role has been added."
+            elif prize["reward_type"] == "snowballs":
+                result = f"Your gift contained **{prize['snowballs']} Snowballs**. They have been added to your balance!"
             else:
                 result = (
                     f"Your gift contained **{prize['name']}** ({prize['rarity']}). "
