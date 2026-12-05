@@ -36,7 +36,6 @@ ADVENT_MESSAGE_REQUIREMENT = 10
 
 intents = discord.Intents.default()
 intents.message_content = True
-intents.members = True
 
 bot = commands.Bot(command_prefix="!", intents=intents)
 
@@ -341,9 +340,7 @@ async def on_message(message):
         )
 
     # Ignore commands, empty messages, and very short messages for the economy.
-    is_command = message.content.startswith(tuple(bot.command_prefix)) if isinstance(
-        bot.command_prefix, str
-    ) else False
+    is_command = message.content.startswith("!")
     content = message.content.strip()
     if not is_command and len(content) >= 5:
         now = datetime.now(IST)
