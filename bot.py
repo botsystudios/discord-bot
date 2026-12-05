@@ -1,5 +1,9 @@
 import os
 import re
+import sqlite3
+from datetime import date, datetime
+from pathlib import Path
+from zoneinfo import ZoneInfo
 
 import discord
 from discord.ext import commands
@@ -8,11 +12,239 @@ from dotenv import load_dotenv
 load_dotenv()
 
 TOKEN = os.getenv("DISCORD_BOT_TOKEN")
+DATABASE_PATH = Path(os.getenv("SNOWBALL_DATABASE_PATH", "snowballs.db"))
+IST = ZoneInfo("Asia/Kolkata")
+
+# Christmas Advent Calendar: 10–25 December 2026.
+ADVENT_START = date(2026, 12, 10)
+ADVENT_END = date(2026, 12, 25)
+ADVENT_REWARDS = {
+    10: 10, 11: 10, 12: 15, 13: 15,
+    14: 20, 15: 20, 16: 25, 17: 25,
+    18: 30, 19: 30, 20: 35, 21: 40,
+    22: 45, 23: 50, 24: 75, 25: 100,
+}
+
+# Chat economy defaults. A qualifying message must be at least 5 characters.
+# One accepted message every 15 seconds; 1 Snowball per 5 accepted messages;
+# maximum 20 chat-earned Snowballs per member per day.
+MESSAGE_COOLDOWN_SECONDS = 15
+MESSAGES_PER_CHAT_REWARD = 5
+CHAT_REWARD_AMOUNT = 1
+DAILY_CHAT_REWARD_LIMIT = 20
+ADVENT_MESSAGE_REQUIREMENT = 10
 
 intents = discord.Intents.default()
 intents.message_content = True
+intents.members = True
 
 bot = commands.Bot(command_prefix="!", intents=intents)
+
+
+def get_connection():
+    connection = sqlite3.connect(DATABASE_PATH)
+    connection.row_factory = sqlite3.Row
+    return connection
+
+
+def initialise_database():
+    with get_connection() as db:
+        db.execute("""
+            CREATE TABLE IF NOT EXISTS member_economy (
+                guild_id INTEGER NOT NULL,
+                user_id INTEGER NOT NULL,
+                snowballs INTEGER NOT NULL DEFAULT 0,
+                activity_date TEXT,
+                daily_messages INTEGER NOT NULL DEFAULT 0,
+                last_accepted_message REAL NOT NULL DEFAULT 0,
+                reward_progress INTEGER NOT NULL DEFAULT 0,
+                chat_earned_today INTEGER NOT NULL DEFAULT 0,
+                PRIMARY KEY (guild_id, user_id)
+            )
+        """)
+        db.execute("""
+            CREATE TABLE IF NOT EXISTS advent_claims (
+                guild_id INTEGER NOT NULL,
+                user_id INTEGER NOT NULL,
+                claim_date TEXT NOT NULL,
+                reward INTEGER NOT NULL,
+                PRIMARY KEY (guild_id, user_id, claim_date)
+            )
+        """)
+        db.commit()
+
+
+def ensure_member(db, guild_id, user_id):
+    db.execute(
+        "INSERT OR IGNORE INTO member_economy (guild_id, user_id) VALUES (?, ?)",
+        (guild_id, user_id),
+    )
+
+
+def get_member(guild_id, user_id):
+    with get_connection() as db:
+        ensure_member(db, guild_id, user_id)
+        db.commit()
+        return db.execute(
+            "SELECT * FROM member_economy WHERE guild_id = ? AND user_id = ?",
+            (guild_id, user_id),
+        ).fetchone()
+
+
+def record_qualifying_message(guild_id, user_id, now_timestamp, today):
+    """Count a non-spam message and award chat Snowballs when eligible."""
+    with get_connection() as db:
+        ensure_member(db, guild_id, user_id)
+        row = db.execute(
+            "SELECT * FROM member_economy WHERE guild_id = ? AND user_id = ?",
+            (guild_id, user_id),
+        ).fetchone()
+
+        if row["activity_date"] != today.isoformat():
+            daily_messages = 0
+            reward_progress = 0
+            chat_earned_today = 0
+            last_accepted_message = 0
+        else:
+            daily_messages = row["daily_messages"]
+            reward_progress = row["reward_progress"]
+            chat_earned_today = row["chat_earned_today"]
+            last_accepted_message = row["last_accepted_message"]
+
+        if now_timestamp - last_accepted_message < MESSAGE_COOLDOWN_SECONDS:
+            return daily_messages, 0
+
+        daily_messages += 1
+        reward_progress += 1
+        awarded = 0
+
+        if reward_progress >= MESSAGES_PER_CHAT_REWARD:
+            reward_progress = 0
+            if chat_earned_today < DAILY_CHAT_REWARD_LIMIT:
+                awarded = CHAT_REWARD_AMOUNT
+                chat_earned_today += awarded
+
+        db.execute("""
+            UPDATE member_economy
+            SET activity_date = ?, daily_messages = ?, last_accepted_message = ?,
+                reward_progress = ?, chat_earned_today = ?,
+                snowballs = snowballs + ?
+            WHERE guild_id = ? AND user_id = ?
+        """, (
+            today.isoformat(), daily_messages, now_timestamp, reward_progress,
+            chat_earned_today, awarded, guild_id, user_id,
+        ))
+        db.commit()
+        return daily_messages, awarded
+
+
+def claim_advent_reward(guild_id, user_id, today):
+    if today < ADVENT_START or today > ADVENT_END:
+        return False, 0, "The Advent Calendar is not open today."
+
+    reward = ADVENT_REWARDS[today.day]
+    with get_connection() as db:
+        ensure_member(db, guild_id, user_id)
+        row = db.execute(
+            "SELECT daily_messages, activity_date FROM member_economy "
+            "WHERE guild_id = ? AND user_id = ?",
+            (guild_id, user_id),
+        ).fetchone()
+
+        if row["activity_date"] != today.isoformat() or row["daily_messages"] < ADVENT_MESSAGE_REQUIREMENT:
+            progress = row["daily_messages"] if row["activity_date"] == today.isoformat() else 0
+            return False, 0, (
+                f"You need {ADVENT_MESSAGE_REQUIREMENT} qualifying messages today. "
+                f"Progress: **{progress}/{ADVENT_MESSAGE_REQUIREMENT}**."
+            )
+
+        try:
+            db.execute(
+                "INSERT INTO advent_claims (guild_id, user_id, claim_date, reward) "
+                "VALUES (?, ?, ?, ?)",
+                (guild_id, user_id, today.isoformat(), reward),
+            )
+        except sqlite3.IntegrityError:
+            return False, 0, "You have already claimed today's Advent reward."
+
+        db.execute(
+            "UPDATE member_economy SET snowballs = snowballs + ? "
+            "WHERE guild_id = ? AND user_id = ?",
+            (reward, guild_id, user_id),
+        )
+        db.commit()
+        return True, reward, "Reward claimed successfully!"
+
+
+def build_website_view():
+    """Build the Botsy Studios website announcement using Discord Components V2."""
+    view = discord.ui.LayoutView(timeout=None)
+    container = discord.ui.Container(
+        accent_colour=discord.Colour.from_rgb(35, 92, 190)
+    )
+    container.add_item(discord.ui.TextDisplay("## 🌐 Botsy Studios — Official Website"))
+    container.add_item(discord.ui.Separator())
+    container.add_item(discord.ui.TextDisplay(
+        "Explore Botsy Studios and discover our Discord bot development, "
+        "server setup, and custom systems.\n\n"
+        "**Your vision. Our creation.**\n\n"
+        "[Visit the official website](https://botsystudios.github.io/)"
+    ))
+    container.add_item(discord.ui.Separator())
+    container.add_item(discord.ui.TextDisplay("Powered by **Botsy Studios**"))
+    view.add_item(container)
+    return view
+
+
+class AdventClaimView(discord.ui.LayoutView):
+    def __init__(self):
+        super().__init__(timeout=180)
+        container = discord.ui.Container(
+            accent_colour=discord.Colour.from_rgb(35, 92, 190)
+        )
+        container.add_item(discord.ui.TextDisplay("## 🎄 Christmas Advent Calendar"))
+        container.add_item(discord.ui.Separator())
+        container.add_item(discord.ui.TextDisplay(
+            "Send at least **10 qualifying messages today** to unlock your daily "
+            "Snowball reward. Chat rewards are earned separately.\n\n"
+            "**Calendar:** 10–25 December 2026\n"
+            "**Daily requirement:** 10 messages"
+        ))
+        container.add_item(discord.ui.Separator())
+        container.add_item(discord.ui.ActionRow(AdventClaimButton()))
+        container.add_item(discord.ui.TextDisplay("Powered by **Botsy Studios**"))
+        self.add_item(container)
+
+
+class AdventClaimButton(discord.ui.Button):
+    def __init__(self):
+        super().__init__(
+            label="Claim Today's Reward",
+            style=discord.ButtonStyle.primary,
+            emoji="🎁",
+            custom_id="christmas_advent_claim",
+        )
+
+    async def callback(self, interaction: discord.Interaction):
+        if interaction.guild is None:
+            await interaction.response.send_message(
+                "Use the Advent Calendar inside the server.", ephemeral=True
+            )
+            return
+
+        today = datetime.now(IST).date()
+        success, reward, message = claim_advent_reward(
+            interaction.guild.id, interaction.user.id, today
+        )
+        if success:
+            await interaction.response.send_message(
+                f"🎁 {interaction.user.mention}, you received **{reward} Snowballs**!\n"
+                f"Your Advent reward has been added to your balance.",
+                ephemeral=True,
+                allowed_mentions=discord.AllowedMentions.none(),
+            )
+        else:
+            await interaction.response.send_message(message, ephemeral=True)
 
 
 @bot.event
@@ -22,8 +254,8 @@ async def on_ready():
     try:
         synced = await bot.tree.sync()
         print(f"Synced {len(synced)} command(s)")
-    except Exception as e:
-        print(f"Failed to sync commands: {e}")
+    except Exception as error:
+        print(f"Failed to sync commands: {error}")
 
 
 @bot.command()
@@ -36,50 +268,105 @@ async def hello(ctx):
     await ctx.send(f"Hello, {ctx.author.mention}!")
 
 
-def build_website_view():
-    """Build the Botsy Studios website announcement using Discord Components V2."""
-    view = discord.ui.LayoutView(timeout=None)
-
-    container = discord.ui.Container(
-        accent_colour=discord.Colour.from_rgb(35, 92, 190)
-    )
-    container.add_item(
-        discord.ui.TextDisplay("## 🌐 Botsy Studios — Official Website")
-    )
-    container.add_item(discord.ui.Separator())
-    container.add_item(
-        discord.ui.TextDisplay(
-            "Explore Botsy Studios and discover our Discord bot development, "
-            "server setup, and custom systems.\n\n"
-            "**Your vision. Our creation.**\n\n"
-            "[Visit the official website](https://botsystudios.github.io/)"
+@bot.tree.command(name="snowballs", description="Check your Snowball balance.")
+async def snowballs(interaction: discord.Interaction):
+    if interaction.guild is None:
+        await interaction.response.send_message(
+            "Use this command inside the server.", ephemeral=True
         )
-    )
-    container.add_item(discord.ui.Separator())
-    container.add_item(
-        discord.ui.TextDisplay("Powered by **Botsy Studios**")
+        return
+    row = get_member(interaction.guild.id, interaction.user.id)
+    await interaction.response.send_message(
+        f"❄️ **Snowball Balance**\nYou have **{row['snowballs']} Snowballs**.",
+        ephemeral=True,
     )
 
-    view.add_item(container)
-    return view
+
+@bot.tree.command(name="advent", description="Open the Christmas Advent Calendar.")
+async def advent(interaction: discord.Interaction):
+    if interaction.guild is None:
+        await interaction.response.send_message(
+            "Use this command inside the server.", ephemeral=True
+        )
+        return
+
+    today = datetime.now(IST).date()
+    if today < ADVENT_START:
+        message = (
+            "🎄 The Christmas Advent Calendar opens on **10 December 2026**. "
+            "You can already earn Snowballs by chatting!"
+        )
+        await interaction.response.send_message(message, ephemeral=True)
+        return
+    if today > ADVENT_END:
+        await interaction.response.send_message(
+            "The 2026 Christmas Advent Calendar has ended.", ephemeral=True
+        )
+        return
+
+    row = get_member(interaction.guild.id, interaction.user.id)
+    progress = row["daily_messages"] if row["activity_date"] == today.isoformat() else 0
+    claimed = False
+    with get_connection() as db:
+        claimed = db.execute(
+            "SELECT 1 FROM advent_claims WHERE guild_id = ? AND user_id = ? AND claim_date = ?",
+            (interaction.guild.id, interaction.user.id, today.isoformat()),
+        ).fetchone() is not None
+
+    reward = ADVENT_REWARDS[today.day]
+    status = (
+        "✅ Today's reward has already been claimed."
+        if claimed else
+        f"📨 Your progress: **{progress}/{ADVENT_MESSAGE_REQUIREMENT} messages**\n"
+        f"🎁 Today's reward: **{reward} Snowballs**"
+    )
+    view = AdventClaimView()
+    await interaction.response.send_message(
+        f"🎄 **Christmas Advent Calendar**\n{status}",
+        view=view,
+        ephemeral=True,
+    )
 
 
 @bot.event
 async def on_message(message):
-    if message.author.bot:
+    if message.author.bot or message.guild is None:
         return
 
-    # Respond when "website" appears as a standalone word, regardless of case.
+    # Keep the existing website keyword response.
     if re.search(r"\bwebsite\b", message.content, re.IGNORECASE):
         await message.channel.send(
             view=build_website_view(),
             allowed_mentions=discord.AllowedMentions.none(),
         )
 
+    # Ignore commands, empty messages, and very short messages for the economy.
+    is_command = message.content.startswith(tuple(bot.command_prefix)) if isinstance(
+        bot.command_prefix, str
+    ) else False
+    content = message.content.strip()
+    if not is_command and len(content) >= 5:
+        now = datetime.now(IST)
+        daily_count, awarded = record_qualifying_message(
+            message.guild.id,
+            message.author.id,
+            now.timestamp(),
+            now.date(),
+        )
+        if awarded:
+            try:
+                await message.author.send(
+                    f"❄️ You earned **{awarded} Snowball** from chatting! "
+                    f"Your accepted messages today: **{daily_count}**."
+                )
+            except discord.Forbidden:
+                pass
+
     await bot.process_commands(message)
 
 
 if __name__ == "__main__":
+    initialise_database()
     if not TOKEN:
         raise ValueError(
             "DISCORD_BOT_TOKEN is missing. Add it to your environment variables."
