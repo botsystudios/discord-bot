@@ -200,6 +200,26 @@ def build_website_view():
     return view
 
 
+def build_status_view(title, body):
+    view = discord.ui.LayoutView(timeout=180)
+    container = discord.ui.Container(accent_colour=discord.Colour.from_rgb(35, 92, 190))
+    container.add_item(discord.ui.TextDisplay(f"## {title}"))
+    container.add_item(discord.ui.Separator())
+    container.add_item(discord.ui.TextDisplay(body))
+    container.add_item(discord.ui.Separator())
+    container.add_item(discord.ui.TextDisplay("Powered by **Botsy Studios**"))
+    view.add_item(container)
+    return view
+
+
+async def send_status(interaction, title, body, ephemeral=True):
+    await interaction.response.send_message(
+        view=build_status_view(title, body),
+        ephemeral=ephemeral,
+        allowed_mentions=discord.AllowedMentions.none(),
+    )
+
+
 class AdventClaimView(discord.ui.LayoutView):
     def __init__(self):
         super().__init__(timeout=180)
@@ -211,6 +231,7 @@ class AdventClaimView(discord.ui.LayoutView):
         container.add_item(discord.ui.TextDisplay(
             "Send at least **10 qualifying messages today** to unlock your daily "
             "Snowball reward. Chat rewards are earned separately.\n\n"
+            "**Starts:** 10 December 2026\n"
             "**Calendar:** 10–25 December 2026\n"
             "**Daily requirement:** 10 messages"
         ))
@@ -264,12 +285,62 @@ async def on_ready():
 
 @bot.command()
 async def ping(ctx):
-    await ctx.send("Pong!")
+    await ctx.send(view=build_status_view("Botsy Studios — Ping", "Pong! The bot is responding."))
 
 
 @bot.command()
 async def hello(ctx):
-    await ctx.send(f"Hello, {ctx.author.mention}!")
+    await ctx.send(
+        view=build_status_view("Botsy Studios", f"Hello, {ctx.author.display_name}!"),
+        allowed_mentions=discord.AllowedMentions.none(),
+    )
+
+
+@bot.tree.command(name="snowballadd", description="Add Snowballs to a member's balance.")
+@discord.app_commands.checks.has_permissions(administrator=True)
+async def snowballadd(interaction: discord.Interaction, member: discord.Member, amount: discord.app_commands.Range[int, 1, 1000000]):
+    if interaction.guild is None:
+        await send_status(interaction, "Snowball Management", "Use this command inside the server.")
+        return
+    with get_connection() as db:
+        ensure_member(db, interaction.guild.id, member.id)
+        db.execute(
+            "UPDATE member_economy SET snowballs = snowballs + ? WHERE guild_id = ? AND user_id = ?",
+            (amount, interaction.guild.id, member.id),
+        )
+        balance = db.execute(
+            "SELECT snowballs FROM member_economy WHERE guild_id = ? AND user_id = ?",
+            (interaction.guild.id, member.id),
+        ).fetchone()["snowballs"]
+        db.commit()
+    await send_status(interaction, "❄️ Snowballs Added",
+        f"Added **{amount} Snowballs** to **{member.display_name}**.\nNew balance: **{balance} Snowballs**.")
+
+
+@bot.tree.command(name="snowballremove", description="Remove Snowballs from a member's balance.")
+@discord.app_commands.checks.has_permissions(administrator=True)
+async def snowballremove(interaction: discord.Interaction, member: discord.Member, amount: discord.app_commands.Range[int, 1, 1000000]):
+    if interaction.guild is None:
+        await send_status(interaction, "Snowball Management", "Use this command inside the server.")
+        return
+    with get_connection() as db:
+        row = db.execute(
+            "SELECT snowballs FROM member_economy WHERE guild_id = ? AND user_id = ?",
+            (interaction.guild.id, member.id),
+        ).fetchone()
+        current = row["snowballs"] if row else 0
+        if current < amount:
+            await send_status(interaction, "Snowball Management",
+                f"**{member.display_name}** has only **{current} Snowballs**. No balance change was made.")
+            return
+        db.execute(
+            "UPDATE member_economy SET snowballs = snowballs - ? WHERE guild_id = ? AND user_id = ?",
+            (amount, interaction.guild.id, member.id),
+        )
+        balance = current - amount
+        db.commit()
+    await send_status(interaction, "❄️ Snowballs Removed",
+        f"Removed **{amount} Snowballs** from **{member.display_name}**.\nNew balance: **{balance} Snowballs**.")
 
 
 @bot.tree.command(name="snowballs", description="Check your Snowball balance.")
@@ -280,10 +351,8 @@ async def snowballs(interaction: discord.Interaction):
         )
         return
     row = get_member(interaction.guild.id, interaction.user.id)
-    await interaction.response.send_message(
-        f"❄️ **Snowball Balance**\nYou have **{row['snowballs']} Snowballs**.",
-        ephemeral=True,
-    )
+    await send_status(interaction, "❄️ Snowball Balance",
+        f"You currently have **{row['snowballs']} Snowballs**.")
 
 
 @bot.tree.command(name="advent", description="Open the Christmas Advent Calendar.")
@@ -297,15 +366,14 @@ async def advent(interaction: discord.Interaction):
     today = datetime.now(IST).date()
     if today < ADVENT_START:
         message = (
-            "🎄 The Christmas Advent Calendar opens on **10 December 2026**. "
+            "🎄 The Christmas Advent Calendar starts on **10 December 2026**. "
             "You can already earn Snowballs by chatting!"
         )
-        await interaction.response.send_message(message, ephemeral=True)
+        await send_status(interaction, "Christmas Advent Calendar", message)
         return
     if today > ADVENT_END:
-        await interaction.response.send_message(
-            "The 2026 Christmas Advent Calendar has ended.", ephemeral=True
-        )
+        await send_status(interaction, "Christmas Advent Calendar",
+            "The 2026 Christmas Advent Calendar ended on 25 December.")
         return
 
     row = get_member(interaction.guild.id, interaction.user.id)
@@ -325,10 +393,20 @@ async def advent(interaction: discord.Interaction):
         f"🎁 Today's reward: **{reward} Snowballs**"
     )
     view = AdventClaimView()
+    calendar_view = discord.ui.LayoutView(timeout=180)
+    container = discord.ui.Container(accent_colour=discord.Colour.from_rgb(35, 92, 190))
+    container.add_item(discord.ui.TextDisplay("## 🎄 Christmas Advent Calendar"))
+    container.add_item(discord.ui.Separator())
+    container.add_item(discord.ui.TextDisplay(
+        f"**Starts:** 10 December 2026\n**Your status:** {status}"
+    ))
+    container.add_item(discord.ui.Separator())
+    container.add_item(discord.ui.ActionRow(AdventClaimButton()))
+    container.add_item(discord.ui.TextDisplay("Powered by **Botsy Studios**"))
+    calendar_view.add_item(container)
     await interaction.response.send_message(
-        f"🎄 **Christmas Advent Calendar**\n{status}",
-        view=view,
-        ephemeral=True,
+        view=calendar_view, ephemeral=True,
+        allowed_mentions=discord.AllowedMentions.none(),
     )
 
 
