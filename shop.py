@@ -97,6 +97,28 @@ def initialise_shop():
         db.commit()
 
 
+def shop_status_view(title, body):
+    view = discord.ui.LayoutView(timeout=180)
+    container = discord.ui.Container(
+        accent_colour=discord.Colour.from_rgb(35, 92, 190)
+    )
+    container.add_item(discord.ui.TextDisplay(f"## {title}"))
+    container.add_item(discord.ui.Separator())
+    container.add_item(discord.ui.TextDisplay(body))
+    container.add_item(discord.ui.Separator())
+    container.add_item(discord.ui.TextDisplay("Powered by **Botsy Studios**"))
+    view.add_item(container)
+    return view
+
+
+async def send_shop_status(interaction, title, body):
+    await interaction.response.send_message(
+        view=shop_status_view(title, body),
+        ephemeral=True,
+        allowed_mentions=discord.AllowedMentions.none(),
+    )
+
+
 def get_item(item_id):
     with connect() as db:
         return db.execute(
@@ -490,9 +512,8 @@ class ChristmasShop(commands.Cog):
                 (str(channel.id),),
             )
             db.commit()
-        await interaction.response.send_message(
-            f"Purchase logs will be sent to {channel.mention}.", ephemeral=True
-        )
+        await send_shop_status(interaction, "Purchase Log Channel Updated",
+            f"Purchase logs will be sent to {channel.mention}.")
 
     @app_commands.command(name="shopsetprice", description="Change the Snowball price of a shop item.")
     @app_commands.checks.has_permissions(administrator=True)
@@ -504,11 +525,11 @@ class ChristmasShop(commands.Cog):
             )
             db.commit()
         if cursor.rowcount == 0:
-            await interaction.response.send_message("Unknown item ID. Use /shopitems.", ephemeral=True)
+            await send_shop_status(interaction, "Shop Price Not Updated",
+                "Unknown item ID. Use /shopitems to view valid item IDs.")
         else:
-            await interaction.response.send_message(
-                f"Updated {item_id} to {price} Snowballs.", ephemeral=True
-            )
+            await send_shop_status(interaction, "Shop Price Updated",
+                f"Updated **{item_id}** to **{price} Snowballs**.")
 
     @app_commands.command(name="shopsetrole", description="Link a Discord role to a Roles shop item.")
     @app_commands.checks.has_permissions(administrator=True)
@@ -520,11 +541,11 @@ class ChristmasShop(commands.Cog):
             )
             db.commit()
         if cursor.rowcount == 0:
-            await interaction.response.send_message("Unknown role item ID. Use /shopitems.", ephemeral=True)
+            await send_shop_status(interaction, "Role Not Linked",
+                "Unknown role item ID. Use /shopitems to view valid item IDs.")
         else:
-            await interaction.response.send_message(
-                f"Linked {item_id} to {role.mention}.", ephemeral=True
-            )
+            await send_shop_status(interaction, "Shop Role Linked",
+                f"Linked **{item_id}** to {role.mention}.")
 
     @app_commands.command(name="shopitems", description="View shop item IDs and setup status.")
     @app_commands.checks.has_permissions(administrator=True)
@@ -538,9 +559,8 @@ class ChristmasShop(commands.Cog):
             + (f"role ID: {r['role_id']}" if r["reward_type"] == "role" else r["reward_type"])
             for r in rows
         ]
-        await interaction.response.send_message(
-            "\n".join(lines)[:1900] or "No shop items found.", ephemeral=True
-        )
+        await send_shop_status(interaction, "Christmas Shop Items",
+            "\n".join(lines)[:3800] or "No shop items found.")
 
     @app_commands.command(name="shoppurchases", description="View the latest Christmas Shop purchases.")
     @app_commands.checks.has_permissions(administrator=True)
@@ -564,10 +584,8 @@ class ChristmasShop(commands.Cog):
                 + f" • {r['created_at']}"
                 for r in rows
             )
-        await interaction.response.send_message(
-            message[:1900], ephemeral=True,
-            allowed_mentions=discord.AllowedMentions.none(),
-        )
+        await send_shop_status(interaction, "Recent Christmas Shop Purchases",
+            message[:3800])
 
 
 async def setup(bot):
