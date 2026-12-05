@@ -37,7 +37,12 @@ ADVENT_MESSAGE_REQUIREMENT = 10
 intents = discord.Intents.default()
 intents.message_content = True
 
-bot = commands.Bot(command_prefix="!", intents=intents)
+class BotsyBot(commands.Bot):
+    async def setup_hook(self):
+        await self.load_extension("shop")
+
+
+bot = BotsyBot(command_prefix="!", intents=intents)
 
 
 def get_connection():
