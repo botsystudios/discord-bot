@@ -351,7 +351,8 @@ class PurchaseButton(discord.ui.Button):
                 VALUES (?, ?, ?, ?, ?)
             """, (
                 interaction.guild.id, member.id, item["item_id"], item["price"],
-                prize["item_id"] if prize else None,
+                (f"snowballs_{prize['snowballs']}" if prize and prize["reward_type"] == "snowballs"
+                 else prize["item_id"] if prize else None),
             ))
             if prize and prize["reward_type"] == "snowballs":
                 db.execute(
@@ -617,7 +618,9 @@ class ChristmasShop(commands.Cog):
             message = "\n".join(
                 f"<@{r['user_id']}> — **{r['item_name'] or r['item_id']}** "
                 f"({r['price']} Snowballs)"
-                + (f" → **{r['reward_name']}**" if r["reward_name"] else "")
+                + (f" → **{r['reward_name']}**" if r["reward_name"] else
+                   f" → **{r['reward_item_id'].replace('snowballs_', '')} Snowballs**"
+                   if r["reward_item_id"] and r["reward_item_id"].startswith("snowballs_") else "")
                 + f" • {r['created_at']}"
                 for r in rows
             )
