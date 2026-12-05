@@ -13,6 +13,7 @@ load_dotenv()
 
 TOKEN = os.getenv("DISCORD_BOT_TOKEN")
 DATABASE_PATH = Path(os.getenv("SNOWBALL_DATABASE_PATH", "snowballs.db"))
+EVENT_LOG_CHANNEL_ID = 1484246732438114355
 IST = ZoneInfo("Asia/Kolkata")
 
 # Christmas Advent Calendar: 10–25 December 2026.
@@ -220,6 +221,30 @@ async def send_status(interaction, title, body, ephemeral=True):
     )
 
 
+async def log_snowball_management(interaction, action, member, amount, balance):
+    channel = bot.get_channel(EVENT_LOG_CHANNEL_ID)
+    if channel is None:
+        try:
+            channel = await bot.fetch_channel(EVENT_LOG_CHANNEL_ID)
+        except (discord.NotFound, discord.Forbidden, discord.HTTPException):
+            return
+
+    details = (
+        f"**Action:** {action}\n"
+        f"**Member:** {member.mention} ({member.id})\n"
+        f"**Amount:** {amount} Snowballs\n"
+        f"**New balance:** {balance} Snowballs\n"
+        f"**Admin:** {interaction.user.mention} ({interaction.user.id})"
+    )
+    try:
+        await channel.send(
+            view=build_status_view(f"Snowball {action} Log", details),
+            allowed_mentions=discord.AllowedMentions.none(),
+        )
+    except (discord.Forbidden, discord.HTTPException):
+        pass
+
+
 class AdventClaimView(discord.ui.LayoutView):
     def __init__(self):
         super().__init__(timeout=180)
@@ -313,6 +338,7 @@ async def snowballadd(interaction: discord.Interaction, member: discord.Member, 
             (interaction.guild.id, member.id),
         ).fetchone()["snowballs"]
         db.commit()
+    await log_snowball_management(interaction, "Added", member, amount, balance)
     await send_status(interaction, "❄️ Snowballs Added",
         f"Added **{amount} Snowballs** to **{member.display_name}**.\nNew balance: **{balance} Snowballs**.")
 
@@ -339,6 +365,7 @@ async def snowballremove(interaction: discord.Interaction, member: discord.Membe
         )
         balance = current - amount
         db.commit()
+    await log_snowball_management(interaction, "Removed", member, amount, balance)
     await send_status(interaction, "❄️ Snowballs Removed",
         f"Removed **{amount} Snowballs** from **{member.display_name}**.\nNew balance: **{balance} Snowballs**.")
 
