@@ -11,6 +11,17 @@ A Python Discord bot using discord.py 2.6.4.
 - Christmas Advent Calendar from 10–25 December 2026. Members open `/advent`, send at least 10 qualifying messages that day, and press the claim button to receive that day's Snowball reward.
 - `/snowballs` displays the member's Snowball balance.
 
+## Christmas Shop
+
+- `/shop` opens the interactive four-category shop: Roles, Gifts, Custom Server, and Special Items.
+- Gifts roll a rarity-weighted prize from Roles, Custom Server, or Special Items. Gift products are never included in the prize pool.
+- Higher-tier gifts have improved odds for higher-rarity prizes. Special Items are Epic or Legendary and remain difficult to obtain.
+- Role products require their Discord role IDs to be configured before purchase. Custom Server and staff-fulfilled Special Items are recorded for staff fulfilment.
+- Purchases are stored in SQLite. Configure a purchase-log channel with `/shopsetlogchannel`.
+- Admin commands: `/shopitems`, `/shopsetrole`, `/shopsetprice`, `/shopsetlogchannel`, and `/shoppurchases`.
+
+Default shop prices are starter values and can be adjusted by an administrator. Role IDs and the purchase-log channel still need to be configured in the server.
+
 ## Environment variables
 
 - `DISCORD_BOT_TOKEN` — required Discord bot token.
