@@ -346,9 +346,7 @@ async def snowballremove(interaction: discord.Interaction, member: discord.Membe
 @bot.tree.command(name="snowballs", description="Check your Snowball balance.")
 async def snowballs(interaction: discord.Interaction):
     if interaction.guild is None:
-        await interaction.response.send_message(
-            "Use this command inside the server.", ephemeral=True
-        )
+        await send_status(interaction, "❄️ Snowball Balance", "Use this command inside the server.")
         return
     row = get_member(interaction.guild.id, interaction.user.id)
     await send_status(interaction, "❄️ Snowball Balance",
@@ -358,9 +356,7 @@ async def snowballs(interaction: discord.Interaction):
 @bot.tree.command(name="advent", description="Open the Christmas Advent Calendar.")
 async def advent(interaction: discord.Interaction):
     if interaction.guild is None:
-        await interaction.response.send_message(
-            "Use this command inside the server.", ephemeral=True
-        )
+        await send_status(interaction, "Christmas Advent Calendar", "Use this command inside the server.")
         return
 
     today = datetime.now(IST).date()
