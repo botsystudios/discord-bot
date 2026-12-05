@@ -83,7 +83,7 @@ def initialise_shop():
                 (item_id, category, name, description, price, rarity, reward_type)
                 VALUES (?, ?, ?, ?, ?, ?, ?)
             """, item)
-        log_id = os.getenv("SHOP_LOG_CHANNEL_ID")
+        log_id = os.getenv("SHOP_LOG_CHANNEL_ID") or "1578709933023821875"
         if log_id:
             db.execute(
                 "INSERT OR IGNORE INTO shop_settings (setting_key, setting_value) VALUES ('log_channel_id', ?)",
